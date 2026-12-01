@@ -39,6 +39,8 @@ const default_code =
 
 const starter_name = "Starter drawing"
 
+const thai_flower_name = "thai_flower"
+
 // ── Model ──────────────────────────────────────────────────────────────────────
 
 pub type Model {
@@ -74,7 +76,7 @@ pub fn init(_flags: Nil) -> #(Model, Effect(Msg)) {
   let #(saved_drawings, saved_selection) =
     result.unwrap(data.load_library(), #(
       [#(starter_name, default_code), ..examples.all],
-      starter_name,
+      thai_flower_name,
     ))
   // Older libraries used the empty name for the starter drawing.
   let drawings =
@@ -300,7 +302,10 @@ fn view_anim(model: Model) -> Element(Msg) {
               let #(name, _) = drawing
               html.option(
                 [attr.value(name), attr.selected(model.drawing_name == name)],
-                name,
+                case name == thai_flower_name {
+                  True -> "Thai Flower"
+                  False -> name
+                },
               )
             })
           ],
