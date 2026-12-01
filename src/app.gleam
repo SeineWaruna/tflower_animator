@@ -19,7 +19,7 @@ import lustre/element/html
 import lustre/event
 import parser
 import render
-import shape.{type Path}
+import shape.{type Path, Path, ThaiFlower}
 
 /// Your app's public address, once you've deployed it in Problem 13, such as
 /// "https://your-username.github.io/animator/".
@@ -241,7 +241,11 @@ fn update_drawing(model: Model, restart: Bool) -> #(Model, Effect(Msg)) {
             }
             False -> Nil
           }
-          render.set_drawing(strokes)
+          case model.drawing_name, paths {
+            "thai_flower", [Path(ThaiFlower(center, size), _, _, _)] ->
+              render.set_barge_drawing(strokes, center, size)
+            _, _ -> render.set_drawing(strokes)
+          }
         }),
       )
     }

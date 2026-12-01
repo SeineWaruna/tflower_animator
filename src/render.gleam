@@ -27,6 +27,13 @@ pub type RenderPath {
 @external(javascript, "./canvas.mjs", "setDrawing")
 pub fn set_drawing(paths: List(RenderPath)) -> Nil
 
+@external(javascript, "./canvas.mjs", "setBargeDrawing")
+pub fn set_barge_drawing(
+  paths: List(RenderPath),
+  center: Point,
+  size: Float,
+) -> Nil
+
 /// Set the animation's speed, as a multiple of its normal speed: 1.0 is normal and
 /// is where it starts, 0.0 pauses, and a negative rate plays it backward.
 /// Time stops at the start of the drawing and when its last path finishes, so

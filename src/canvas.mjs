@@ -10,6 +10,8 @@
 // as an object with named fields, and a Gleam list is iterable.
 
 
+import { FLOWER_MS, bargeDuration, renderBarge } from "./barge.mjs";
+
 let canvas = null;
 let ctx = null;
 // { paths: [{ pts: Float64Array [x0,y0,...], thickness, color, start, end }] }
@@ -29,6 +31,14 @@ const MAX_FRAMES_WITHOUT_CANVAS = 600;
 // by render.gleam; each path's points are packed into a flat Float64Array so
 // the per-frame draw loop touches only contiguous numbers.
 export function setDrawing(pathList) {
+  installDrawing(pathList, null);
+}
+
+export function setBargeDrawing(pathList, center, size) {
+  installDrawing(pathList, size > 0 ? { center, size } : null);
+}
+
+function installDrawing(pathList, flower) {
   const paths = [];
   for (const p of pathList) {
     const flat = [];
@@ -45,7 +55,15 @@ export function setDrawing(pathList) {
   // already-finished drawing shows the new shape complete, rather than restarting.
   // `endClock` is the moment the last path finishes drawing, past which the frame
   // loop holds time still (see frame).
-  drawing = { paths, endClock: drawingEndClock(paths) };
+  const originalEnd = drawingEndClock(paths);
+  const flowerEnd = flower && originalEnd > 0 ? FLOWER_MS / 100 : originalEnd;
+  drawing = {
+    paths,
+    flower,
+    flowerEnd,
+    originalEnd,
+    endClock: flowerEnd + (flower ? bargeDuration / 100 : 0),
+  };
   if (!running) {
     running = true;
     lastTs = performance.now();
@@ -134,15 +152,30 @@ function render() {
   ctx.setTransform(w / 1000, 0, 0, h / 1000, w / 2, h / 2);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
+  if (drawing.flower) {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const elapsed = ((reduced ? drawing.endClock : clock) - drawing.flowerEnd) * 100;
+    if (elapsed >= 0) {
+      renderBarge(ctx, drawing, elapsed, drawUpToU);
+      return;
+    }
+  }
+  drawFlower();
+}
+
+function drawFlower() {
+  const time = drawing.flower && drawing.flowerEnd > 0
+    ? clock * drawing.originalEnd / drawing.flowerEnd
+    : clock;
   for (const p of drawing.paths) {
     // Each path is revealed by a parameter u ∈ [0, 1] that advances at a steady
     // rate. A path is complete once u reaches 1.
-    const u = penU(p);
+    const u = penU(p, time);
     // `u` clamps to 0 both before a path starts and at the very instant it
     // does, so it can't tell "not yet" from "just begun". Gate on the start
     // time instead, so a just-begun path is shown at rest at u = 0
     // rather than staying hidden until the clock advances.
-    if (clock >= p.start) {
+    if (time >= p.start) {
       drawUpToU(p, u);
     }
   }
@@ -152,10 +185,10 @@ function render() {
 // linearly from its start time to its end time — 0 before it starts, 1 once
 // done. A path with no positive duration (end ≤ start) appears complete the
 // moment it starts.
-function penU(p) {
+function penU(p, time) {
   const duration = p.end - p.start;
-  if (duration <= 0) return clock >= p.start ? 1 : 0;
-  const u = (clock - p.start) / duration;
+  if (duration <= 0) return time >= p.start ? 1 : 0;
+  const u = (time - p.start) / duration;
   return u < 0 ? 0 : u > 1 ? 1 : u;
 }
 
@@ -165,7 +198,7 @@ function clamp(x, lo, hi) {
 
 // Stroke the first `u` fraction of a path's polyline, interpolating the final
 // partial segment so the curve reveals smoothly rather than a vertex at a time.
-function drawUpToU(p, u) {
+function drawUpToU(p, u, thickness = p.thickness) {
   const pts = p.pts;
   const count = pts.length / 2;
   if (count < 2) return;
@@ -183,7 +216,7 @@ function drawUpToU(p, u) {
     const by = pts[2 * k + 3];
     ctx.lineTo(ax + (bx - ax) * frac, ay + (by - ay) * frac);
   }
-  ctx.lineWidth = p.thickness;
+  ctx.lineWidth = thickness;
   ctx.strokeStyle = p.color;
   ctx.stroke();
 }
