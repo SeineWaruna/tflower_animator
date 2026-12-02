@@ -10,8 +10,8 @@
 // as an object with named fields, and a Gleam list is iterable.
 
 
-import { FLOWER_MS, bargeDuration, bargeMotionDuration, bargeRenderTime, bargeSternTime,
-  finaleStartTime, previewStage, renderBarge, startAtFinale } from "./barge.mjs";
+import { FLOWER_MS, bargeDuration, bargeMotionDuration, bargeRenderTime,
+  finaleStartTime, forceMotion, previewStage, renderBarge, startAtFinale } from "./barge.mjs";
 
 let canvas = null;
 let ctx = null;
@@ -69,7 +69,6 @@ function installDrawing(pathList, flower) {
     originalEnd,
     endClock: flowerEnd + (flower ? bargeDuration / 100 : 0),
     motionEndClock: flowerEnd + (flower ? bargeMotionDuration / 100 : 0),
-    sternClock: flowerEnd + (flower ? bargeSternTime / 100 : 0),
   };
   if (flower && jumpToFinale) {
     clock = flowerEnd + finaleStartTime / 100;
@@ -165,15 +164,16 @@ function render() {
   if (drawing.flower) {
     reducedMotion ??= window.matchMedia("(prefers-reduced-motion: reduce)");
   }
-  const displayedClock = drawing.flower && reducedMotion.matches
-    ? drawing.sternClock
+  const reduced = Boolean(drawing.flower && stage === null && reducedMotion.matches && !forceMotion);
+  const displayedClock = reduced
+    ? drawing.motionEndClock
     : Math.min(clock, drawing.motionEndClock);
   const elapsed = (displayedClock - drawing.flowerEnd) * 100;
   const time = stage !== null ? null : drawing.flower ? bargeRenderTime(elapsed) : displayedClock;
   if (lastFrame?.canvas === canvas && lastFrame.drawing === drawing &&
       lastFrame.w === w && lastFrame.h === h && lastFrame.time === time &&
-      lastFrame.stage === stage) return;
-  lastFrame = { canvas, drawing, w, h, time, stage };
+      lastFrame.stage === stage && lastFrame.reduced === reduced) return;
+  lastFrame = { canvas, drawing, w, h, time, stage, reduced };
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
   // Draw functions work in a 0..1000 world centred on the origin: scale it to
@@ -186,7 +186,7 @@ function render() {
   if (drawing.flower) {
     if (stage !== null || time >= 0) {
       const viewScale = Math.min(canvas.clientWidth, canvas.clientHeight) / 1000;
-      renderBarge(ctx, drawing, time ?? 0, drawUpToU, stage, viewScale);
+      renderBarge(ctx, drawing, time ?? 0, drawUpToU, stage, viewScale, reduced);
       return;
     }
   }

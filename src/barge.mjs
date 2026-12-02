@@ -253,6 +253,7 @@ const params = new URLSearchParams(globalThis.location?.search);
 const requestedStage = params.get("stage");
 const requestedCamera = params.get("camX");
 const finalePreview = params.get("finale") === "1";
+export const forceMotion = params.get("motion") === "1";
 const debug = params.get("debug") === "1";
 const fullBoatPreviewStage = requestedStage !== null && /^\d+$/.test(requestedStage)
   ? Number(requestedStage)
@@ -705,7 +706,8 @@ function drawFullHull(ctx, front, offset, stage, elapsed, halfView) {
   ctx.restore();
 }
 
-export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStage, viewScale = 1) {
+export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStage, viewScale = 1,
+  reduced = false) {
   ctx.save();
   ctx.lineWidth = drawing.paths[0].thickness;
   ctx.strokeStyle = drawing.paths[0].color;
@@ -719,9 +721,9 @@ export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStag
   const skylineElapsed = inspectingFinale ? (fullBoatPreviewStage >= 3 ? SKYLINE_MS : 0)
     : stage === null ? elapsed - finaleStartTime - ZOOM_OUT_MS : 0;
   const skylineProgress = smooth(unit(skylineElapsed / SKYLINE_MS));
-  const logoStill = inspectingFinale && fullBoatPreviewStage >= 4;
+  const logoStill = reduced || (inspectingFinale && fullBoatPreviewStage >= 4);
   const logoElapsed = logoStill ? LOGO_MS + LOGO_SHIMMER_MS : stage === null ? elapsed - logoStartTime : 0;
-  const fireworksStill = inspectingFinale && fullBoatPreviewStage >= 5;
+  const fireworksStill = reduced || (inspectingFinale && fullBoatPreviewStage >= 5);
   const fireworksElapsed = stage === null ? elapsed - fireworksStartTime : 0;
   const riverElapsed = inspectingFinale
     ? (fullBoatPreviewStage >= 2 ? RIVER_MS + skylineElapsed + logoElapsed : 0)
