@@ -48,10 +48,12 @@ function riverTile(start, random) {
   });
 }
 
-export function traceParallaxTiles(ctx, key, left, right) {
+export function traceParallaxTiles(ctx, key, left, right, west = false) {
   const origin = FIRST_TILE_X[key];
-  const first = Math.max(0, Math.floor((left - origin) / TILE_WIDTH));
-  const last = Math.floor((right - origin) / TILE_WIDTH);
+  const firstVisible = Math.floor((left - origin) / TILE_WIDTH);
+  const lastVisible = Math.floor((right - origin) / TILE_WIDTH);
+  const first = west ? firstVisible : Math.max(0, firstVisible);
+  const last = west ? Math.min(-2, lastVisible) : lastVisible;
   for (let index = first; index <= last; index++) {
     if (!tiles[key].has(index)) {
       const random = randomForTile(20261201 + index * 997 + (key === "river" ? 41 : 0));

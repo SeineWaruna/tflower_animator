@@ -10,7 +10,8 @@
 // as an object with named fields, and a Gleam list is iterable.
 
 
-import { FLOWER_MS, bargeDuration, bargeMotionDuration, previewStage, renderBarge } from "./barge.mjs";
+import { FLOWER_MS, bargeDuration, bargeMotionDuration, bargeRenderTime, bargeSternTime,
+  finaleStartTime, previewStage, renderBarge, startAtFinale } from "./barge.mjs";
 
 let canvas = null;
 let ctx = null;
@@ -22,6 +23,7 @@ let lastTs = 0;
 let running = false;
 let framesWithoutCanvas = 0;
 let activePreviewStage = previewStage;
+let jumpToFinale = startAtFinale;
 let reducedMotion;
 let lastFrame;
 
@@ -67,7 +69,12 @@ function installDrawing(pathList, flower) {
     originalEnd,
     endClock: flowerEnd + (flower ? bargeDuration / 100 : 0),
     motionEndClock: flowerEnd + (flower ? bargeMotionDuration / 100 : 0),
+    sternClock: flowerEnd + (flower ? bargeSternTime / 100 : 0),
   };
+  if (flower && jumpToFinale) {
+    clock = flowerEnd + finaleStartTime / 100;
+    jumpToFinale = false;
+  }
   if (!running) {
     running = true;
     lastTs = performance.now();
@@ -99,6 +106,7 @@ export function resetClock() {
 }
 
 export function replayDrawing() {
+  jumpToFinale = false;
   activePreviewStage = null;
   resetClock();
 }
@@ -158,9 +166,10 @@ function render() {
     reducedMotion ??= window.matchMedia("(prefers-reduced-motion: reduce)");
   }
   const displayedClock = drawing.flower && reducedMotion.matches
-    ? drawing.motionEndClock
+    ? drawing.sternClock
     : Math.min(clock, drawing.motionEndClock);
-  const time = stage !== null ? null : displayedClock;
+  const elapsed = (displayedClock - drawing.flowerEnd) * 100;
+  const time = stage !== null ? null : drawing.flower ? bargeRenderTime(elapsed) : displayedClock;
   if (lastFrame?.canvas === canvas && lastFrame.drawing === drawing &&
       lastFrame.w === w && lastFrame.h === h && lastFrame.time === time &&
       lastFrame.stage === stage) return;
@@ -175,9 +184,9 @@ function render() {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   if (drawing.flower) {
-    const elapsed = time === null ? 0 : (time - drawing.flowerEnd) * 100;
-    if (stage !== null || elapsed >= 0) {
-      renderBarge(ctx, drawing, elapsed, drawUpToU, stage);
+    if (stage !== null || time >= 0) {
+      const viewScale = Math.min(canvas.clientWidth, canvas.clientHeight) / 1000;
+      renderBarge(ctx, drawing, time ?? 0, drawUpToU, stage, viewScale);
       return;
     }
   }

@@ -1,4 +1,7 @@
 import { traceParallaxTiles } from "./barge_parallax.mjs";
+import { FINALE, FIREWORKS_MS, HOLD_FINAL_MS, LOGO_MS, LOGO_SHIMMER_MS, RIVER_MS, SKYLINE_MS, ZOOM_OUT_MS,
+  drawFinaleDebug, drawFinaleFireworks, drawFinaleLogo, drawFinaleRiver, drawFinaleSkyline, finaleCameraAt,
+  finaleRiverProgress } from "./finale.mjs";
 import { FULL_BOAT, FULL_BOAT_MS, FULL_BOAT_STERN_X, HOLD_END_MS, penTimeAt, penX } from "./full_boat.mjs";
 import { kranok } from "./kranok.mjs";
 
@@ -16,8 +19,16 @@ const PENDANT_MS = 1500;
 export const BOAT_MS = BEAK_MS + CREST_MS + NECK_MS + LATTICE_MS + COLLAR_MS + HULL_MS + PENDANT_MS;
 
 const HEAD_END_MS = Math.max(BOAT_MS, CAMERA_MS);
-export const bargeMotionDuration = MORPH_MS + HEAD_END_MS + FULL_BOAT_MS;
-export const bargeDuration = bargeMotionDuration + HOLD_END_MS;
+export const bargeSternTime = MORPH_MS + HEAD_END_MS + FULL_BOAT_MS;
+export const finaleStartTime = bargeSternTime + HOLD_END_MS;
+const logoStartTime = finaleStartTime + ZOOM_OUT_MS + SKYLINE_MS;
+const fireworksStartTime = logoStartTime + LOGO_MS + LOGO_SHIMMER_MS;
+export const bargeMotionDuration = fireworksStartTime + FIREWORKS_MS + HOLD_FINAL_MS;
+export const bargeDuration = bargeMotionDuration;
+
+export function bargeRenderTime(elapsed) {
+  return elapsed >= bargeSternTime && elapsed <= finaleStartTime ? bargeSternTime : elapsed;
+}
 
 const WORLD = 1000;
 const CAMERA_TRAVEL = .075 * WORLD;
@@ -241,6 +252,7 @@ export const BOAT_PATHS = {
 const params = new URLSearchParams(globalThis.location?.search);
 const requestedStage = params.get("stage");
 const requestedCamera = params.get("camX");
+const finalePreview = params.get("finale") === "1";
 const debug = params.get("debug") === "1";
 const fullBoatPreviewStage = requestedStage !== null && /^\d+$/.test(requestedStage)
   ? Number(requestedStage)
@@ -249,7 +261,8 @@ const previewCamX = requestedCamera?.trim() && Number.isFinite(Number(requestedC
   ? Math.max(0, Math.min(1, Number(requestedCamera)))
   : null;
 // The completed head is the starting composition for every full-boat preview.
-export const previewStage = fullBoatPreviewStage !== null || previewCamX !== null ? 8 : null;
+export const startAtFinale = finalePreview && fullBoatPreviewStage === null;
+export const previewStage = fullBoatPreviewStage !== null || (previewCamX !== null && !startAtFinale) ? 8 : null;
 
 const EYE = [.42, .30];
 const EYE_RADIUS = 11;
@@ -479,26 +492,37 @@ const boatStages = [
     keys: ["pendantString", "pendantRing", "pendantDiamond", "pendantTip"] },
 ];
 
-function moveCamera(ctx, elapsed, override = null, tileParallax = false) {
+function moveCamera(ctx, elapsed, override = null, tileParallax = false, halfView = WORLD / 2,
+  riverProgress = 0, skylineProgress = 0) {
   if (elapsed <= 0) return 0;
   const t = unit(elapsed / CAMERA_MS);
   // The speed peaks as the neck draws, then eases down through the hull.
   const offset = override ?? -CAMERA_TRAVEL * (1 - (1 - t * t) ** 4);
   const opacity = .25 * smooth(unit(elapsed / BEAK_MS));
   for (const { key, factor } of parallaxLayers) {
+    const replacement = key === "river" ? riverProgress : skylineProgress;
+    if (replacement === 1) continue;
+    const layerOpacity = opacity * (1 - replacement);
     ctx.save();
     ctx.translate(offset * factor, 0);
-    ctx.globalAlpha = opacity;
+    ctx.globalAlpha = layerOpacity;
     ctx.lineWidth *= .55;
     ctx.beginPath();
     for (const outline of BOAT_PATHS[key]) traceOutline(ctx, outline);
     ctx.stroke();
     if (tileParallax && offset < -CAMERA_TRAVEL) {
       const layerOffset = offset * factor;
-      ctx.globalAlpha = opacity * smooth(unit((-offset - CAMERA_TRAVEL) / 210));
+      ctx.globalAlpha = layerOpacity * smooth(unit((-offset - CAMERA_TRAVEL) / 210));
       ctx.beginPath();
-      traceParallaxTiles(ctx, key, -WORLD / 2 - layerOffset, WORLD / 2 - layerOffset);
+      traceParallaxTiles(ctx, key, -halfView - layerOffset, halfView - layerOffset);
       ctx.stroke();
+      if (halfView > WORLD / 2) {
+        const zoom = WORLD / (2 * halfView);
+        ctx.globalAlpha = layerOpacity * smooth(unit((1 - zoom) / .25));
+        ctx.beginPath();
+        traceParallaxTiles(ctx, key, -halfView - layerOffset, halfView - layerOffset, true);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -633,9 +657,9 @@ function strokeWindowPaths(ctx, paths, left, right) {
   ctx.stroke();
 }
 
-function drawFullHull(ctx, front, offset, stage, elapsed) {
-  const left = -WORLD / 2 - offset;
-  const right = WORLD / 2 - offset;
+function drawFullHull(ctx, front, offset, stage, elapsed, halfView) {
+  const left = -halfView - offset;
+  const right = halfView - offset;
   if (elapsed === null && right <= FULL_BOAT.hullTop.anchorX) return;
   ctx.save();
   if (stage >= 4) strokeVisibleSymbols(ctx, spireSymbols, left, right, elapsed);
@@ -681,25 +705,50 @@ function drawFullHull(ctx, front, offset, stage, elapsed) {
   ctx.restore();
 }
 
-export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStage) {
+export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStage, viewScale = 1) {
   ctx.save();
   ctx.lineWidth = drawing.paths[0].thickness;
   ctx.strokeStyle = drawing.paths[0].color;
   const boatTime = elapsed - MORPH_MS;
   const cameraTime = stage === null ? boatTime : stage >= 8 ? CAMERA_MS : 0;
-  const selectedStage = fullBoatPreviewStage ?? 8;
+  const inspectingFinale = stage !== null && finalePreview;
+  const finaleProgress = inspectingFinale ? (fullBoatPreviewStage >= 1 ? 1 : 0)
+    : stage === null ? unit((elapsed - finaleStartTime) / ZOOM_OUT_MS) : 0;
+  const camera = finaleProgress > 0 ? finaleCameraAt(finaleProgress) : null;
+  const halfView = camera ? WORLD / (2 * camera.zoom) : WORLD / 2;
+  const skylineElapsed = inspectingFinale ? (fullBoatPreviewStage >= 3 ? SKYLINE_MS : 0)
+    : stage === null ? elapsed - finaleStartTime - ZOOM_OUT_MS : 0;
+  const skylineProgress = smooth(unit(skylineElapsed / SKYLINE_MS));
+  const logoStill = inspectingFinale && fullBoatPreviewStage >= 4;
+  const logoElapsed = logoStill ? LOGO_MS + LOGO_SHIMMER_MS : stage === null ? elapsed - logoStartTime : 0;
+  const fireworksStill = inspectingFinale && fullBoatPreviewStage >= 5;
+  const fireworksElapsed = stage === null ? elapsed - fireworksStartTime : 0;
+  const riverElapsed = inspectingFinale
+    ? (fullBoatPreviewStage >= 2 ? RIVER_MS + skylineElapsed + logoElapsed : 0)
+    : stage === null ? elapsed - finaleStartTime - (ZOOM_OUT_MS - RIVER_MS) : 0;
+  const riverProgress = finaleRiverProgress(riverElapsed);
+  if (camera) {
+    drawFinaleSkyline(ctx, skylineElapsed);
+    drawFinaleRiver(ctx, camera, riverElapsed, riverProgress);
+    const width = ctx.lineWidth;
+    const floor = Math.min(width, 1 / viewScale);
+    ctx.lineWidth = Math.max(width * camera.zoom, floor) / camera.zoom;
+    ctx.scale(camera.zoom, camera.zoom);
+    ctx.translate(0, -camera.y);
+  }
+  const selectedStage = inspectingFinale ? 8 : fullBoatPreviewStage ?? 8;
   const extensionPreview = stage !== null && selectedStage >= 1;
   const hullPreview = stage !== null && selectedStage >= 2;
   const extensionTime = Math.min(boatTime - HEAD_END_MS, FULL_BOAT_MS);
   const front = extensionPreview ? FULL_BOAT_STERN_X : penX(extensionTime);
-  const previewOffset = stage !== null && previewCamX !== null
-    ? -mix(CAMERA_TRAVEL, STERN_CAMERA_TRAVEL, previewCamX)
-    : null;
+  const previewOffset = inspectingFinale ? -FINALE.cameraOut.from.x
+    : stage !== null && previewCamX !== null
+      ? -mix(CAMERA_TRAVEL, STERN_CAMERA_TRAVEL, previewCamX) : null;
   const travelling = stage === null && extensionTime > 0;
-  const offset = moveCamera(ctx, cameraTime, travelling ? followPen(front) : previewOffset,
-    travelling || extensionPreview);
+  const offset = moveCamera(ctx, cameraTime, camera ? -camera.x : travelling ? followPen(front) : previewOffset,
+    travelling || extensionPreview, halfView, riverProgress, skylineProgress);
   let visibleStage = 0;
-  const headVisible = offset >= -WORLD / 2 - FULL_BOAT.hullTop.anchorX - ctx.lineWidth;
+  const headVisible = offset >= -halfView - FULL_BOAT.hullTop.anchorX - ctx.lineWidth;
   if (headVisible || !(travelling || extensionPreview)) {
     morphFlowerToEye(ctx, drawing, stage === null ? elapsed : MORPH_MS, drawPath);
     if (MORPH_TARGET === "pendant" && (stage !== null || boatTime >= 0)) {
@@ -715,9 +764,25 @@ export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStag
     }
   }
   if (travelling || hullPreview) drawFullHull(ctx, front, offset, travelling ? 8 : selectedStage,
-    travelling ? extensionTime : null);
-  if (debug) drawPathDebug(ctx, visibleStage, offset);
+    travelling ? extensionTime : null, halfView);
+  const finaleGuides = inspectingFinale || camera !== null;
+  if (debug && !finaleGuides) drawPathDebug(ctx, visibleStage, offset);
   ctx.restore();
+  if (logoElapsed > 0) {
+    ctx.save();
+    ctx.strokeStyle = drawing.paths[0].color;
+    drawFinaleLogo(ctx, logoElapsed, logoStill);
+    ctx.restore();
+  }
+  if (fireworksStill || fireworksElapsed > 0) {
+    drawFinaleFireworks(ctx, fireworksElapsed, fireworksStill);
+  }
+  if (debug && finaleGuides) {
+    ctx.save();
+    ctx.strokeStyle = drawing.paths[0].color;
+    drawFinaleDebug(ctx);
+    ctx.restore();
+  }
 }
 
 function drawPathDebug(ctx, visibleStage, offset) {
