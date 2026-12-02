@@ -1,3 +1,7 @@
+import { traceParallaxTiles } from "./barge_parallax.mjs";
+import { FULL_BOAT, FULL_BOAT_MS, FULL_BOAT_STERN_X, HOLD_END_MS, penTimeAt, penX } from "./full_boat.mjs";
+import { kranok } from "./kranok.mjs";
+
 export const FLOWER_MS = 2500;
 export const MORPH_MS = 1200;
 export const CAMERA_MS = 12500;
@@ -11,10 +15,13 @@ const HULL_MS = 3000;
 const PENDANT_MS = 1500;
 export const BOAT_MS = BEAK_MS + CREST_MS + NECK_MS + LATTICE_MS + COLLAR_MS + HULL_MS + PENDANT_MS;
 
-export const bargeDuration = MORPH_MS + Math.max(BOAT_MS, CAMERA_MS);
+const HEAD_END_MS = Math.max(BOAT_MS, CAMERA_MS);
+export const bargeMotionDuration = MORPH_MS + HEAD_END_MS + FULL_BOAT_MS;
+export const bargeDuration = bargeMotionDuration + HOLD_END_MS;
 
 const WORLD = 1000;
 const CAMERA_TRAVEL = .075 * WORLD;
+const STERN_CAMERA_TRAVEL = FULL_BOAT_STERN_X - (WORLD / 2 - CAMERA_TRAVEL);
 const TEMPLE_PARALLAX = .32;
 const RIVER_PARALLAX = .46;
 const PENDANT_BEAD = [.12, .47];
@@ -46,27 +53,7 @@ function circle([x, y], radius) {
 // The hull uses a wider normalized artboard so the curves extend beyond the viewport.
 const HULL_WIDTH = 1.30;
 
-function kranok(x, y, scale, rotation) {
-  const cos = Math.cos(rotation) * scale;
-  const sin = Math.sin(rotation) * scale;
-  const place = (coords) => coords.flatMap((u, i) => {
-    if (i % 2 !== 0) return [];
-    const v = coords[i + 1];
-    return [(x + u * cos - v * sin) / HULL_WIDTH, y + u * sin + v * cos];
-  });
-  return [
-    [[-.78, .32], [-.55, .36, -.46, .22, -.40, .02],
-      [-.32, -.26, -.01, -.43, .25, -.34],
-      [.47, -.26, .55, -.19, .84, -.29],
-      [.62, -.15, .54, .01, .41, .22],
-      [.25, .47, -.15, .46, -.23, .19],
-      [-.30, -.03, -.10, -.21, .09, -.17],
-      [.25, -.14, .29, .05, .17, .13],
-      [.07, .20, -.05, .14, -.04, .04]],
-    [[-.61, .32], [-.38, .33, -.45, -.12, -.11, -.29],
-      [.13, -.40, .34, -.20, .54, -.22]],
-  ].map((outline) => outline.map(place));
-}
+const bowKranok = (x, y, scale, rotation) => kranok(x, y, scale, rotation, HULL_WIDTH);
 
 export const BOAT_PATHS = {
   eye: [],
@@ -189,15 +176,15 @@ export const BOAT_PATHS = {
       [.925 / HULL_WIDTH, .907, 1.034 / HULL_WIDTH, .945, 1.25 / HULL_WIDTH, .950]],
   ],
   scrolls: [
-    ...kranok(.739, .758, .052, 1.01),
-    ...kranok(.790, .794, .052, .73),
-    ...kranok(.853, .834, .050, .52),
-    ...kranok(.920, .864, .047, .38),
-    ...kranok(.985, .885, .043, .24),
-    ...kranok(1.046, .900, .039, .17),
-    ...kranok(1.103, .908, .036, .11),
-    ...kranok(1.153, .912, .034, .07),
-    ...kranok(1.201, .915, .033, .04),
+    ...bowKranok(.739, .758, .052, 1.01),
+    ...bowKranok(.790, .794, .052, .73),
+    ...bowKranok(.853, .834, .050, .52),
+    ...bowKranok(.920, .864, .047, .38),
+    ...bowKranok(.985, .885, .043, .24),
+    ...bowKranok(1.046, .900, .039, .17),
+    ...bowKranok(1.103, .908, .036, .11),
+    ...bowKranok(1.153, .912, .034, .07),
+    ...bowKranok(1.201, .915, .033, .04),
   ],
   pendantString: [
     line([.120, .339], [.120, .460]),
@@ -253,10 +240,16 @@ export const BOAT_PATHS = {
 
 const params = new URLSearchParams(globalThis.location?.search);
 const requestedStage = params.get("stage");
+const requestedCamera = params.get("camX");
 const debug = params.get("debug") === "1";
-export const previewStage = requestedStage !== null && /^\d+$/.test(requestedStage)
+const fullBoatPreviewStage = requestedStage !== null && /^\d+$/.test(requestedStage)
   ? Number(requestedStage)
   : null;
+const previewCamX = requestedCamera?.trim() && Number.isFinite(Number(requestedCamera))
+  ? Math.max(0, Math.min(1, Number(requestedCamera)))
+  : null;
+// The completed head is the starting composition for every full-boat preview.
+export const previewStage = fullBoatPreviewStage !== null || previewCamX !== null ? 8 : null;
 
 const EYE = [.42, .30];
 const EYE_RADIUS = 11;
@@ -266,7 +259,7 @@ const smooth = (t) => t * t * (3 - 2 * t);
 const world = (coordinate) => (coordinate - .5) * WORLD;
 
 // Measure each cubic once for the sequential dash reveal.
-function outlineLength([start, ...segments]) {
+function outlineLength([start, ...segments], lengthScale = WORLD) {
   let [x0, y0] = start;
   let length = 0;
   for (const [x1, y1, x2, y2, x3, y3] of segments) {
@@ -284,7 +277,7 @@ function outlineLength([start, ...segments]) {
     x0 = x3;
     y0 = y3;
   }
-  return length * WORLD;
+  return length * lengthScale;
 }
 
 const measureOutline = (outline) => ({
@@ -486,11 +479,11 @@ const boatStages = [
     keys: ["pendantString", "pendantRing", "pendantDiamond", "pendantTip"] },
 ];
 
-function moveCamera(ctx, elapsed) {
+function moveCamera(ctx, elapsed, override = null, tileParallax = false) {
   if (elapsed <= 0) return 0;
   const t = unit(elapsed / CAMERA_MS);
   // The speed peaks as the neck draws, then eases down through the hull.
-  const offset = -CAMERA_TRAVEL * (1 - (1 - t * t) ** 4);
+  const offset = override ?? -CAMERA_TRAVEL * (1 - (1 - t * t) ** 4);
   const opacity = .25 * smooth(unit(elapsed / BEAK_MS));
   for (const { key, factor } of parallaxLayers) {
     ctx.save();
@@ -500,10 +493,192 @@ function moveCamera(ctx, elapsed) {
     ctx.beginPath();
     for (const outline of BOAT_PATHS[key]) traceOutline(ctx, outline);
     ctx.stroke();
+    if (tileParallax && offset < -CAMERA_TRAVEL) {
+      const layerOffset = offset * factor;
+      ctx.globalAlpha = opacity * smooth(unit((-offset - CAMERA_TRAVEL) / 210));
+      ctx.beginPath();
+      traceParallaxTiles(ctx, key, -WORLD / 2 - layerOffset, WORLD / 2 - layerOffset);
+      ctx.stroke();
+    }
     ctx.restore();
   }
   ctx.translate(offset, 0);
   return offset;
+}
+
+function followPen(front) {
+  const handoff = smooth(unit((front - FULL_BOAT.hullTop.anchorX) / 1000));
+  const target = front - .20 * WORLD;
+  const releaseLength = .15 * (FULL_BOAT_STERN_X - FULL_BOAT.hullTop.anchorX);
+  const releaseStart = FULL_BOAT_STERN_X - releaseLength;
+  const startCamera = releaseStart - .20 * WORLD;
+  const u = unit((front - releaseStart) / releaseLength);
+  // Match the tracking speed at the start of this curve and reach zero at the stern.
+  const tracked = front <= releaseStart ? target
+    : mix(startCamera, STERN_CAMERA_TRAVEL, smooth(u)) + u * (1 - u) ** 2 * releaseLength;
+  return -mix(CAMERA_TRAVEL, tracked, handoff);
+}
+
+function revealAfterPen(x) {
+  // At the handoff the pen leads the original framing by more than usual.
+  // Wait until the anchor is also in view so the first spires draw on screen.
+  const rightEdgeNeeded = x + 70;
+  let lo = penTimeAt(x);
+  let hi = FULL_BOAT_MS;
+  if (WORLD / 2 - followPen(penX(lo)) >= rightEdgeNeeded) return lo;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (WORLD / 2 - followPen(penX(mid)) < rightEdgeNeeded) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+function measureWindowPaths(paths) {
+  return paths.map((path) => {
+    const xs = path.flatMap((points) => points.filter((_, i) => i % 2 === 0));
+    return { path, left: Math.min(...xs), right: Math.max(...xs) };
+  });
+}
+
+const hullParts = measureWindowPaths([FULL_BOAT.hullTop, FULL_BOAT.hullBottom, FULL_BOAT.hullBand,
+  FULL_BOAT.sternTip].sort((a, b) => a.layer - b.layer).flatMap(({ paths }) => paths));
+const scrollPaths = measureWindowPaths(FULL_BOAT.hullBand.ornamentPaths);
+const waterlinePaths = measureWindowPaths(FULL_BOAT.waterline.paths);
+const ripplePaths = measureWindowPaths(FULL_BOAT.ripples.paths);
+const SPIRE_REVEAL_MS = 800;
+const PAVILION_REVEAL_MS = 2500;
+const ROWER_REVEAL_MS = 350;
+const ROWER_STAGGER_MS = 50;
+
+const spireSymbols = FULL_BOAT.spires.map((item) =>
+  cacheSymbol(item, revealAfterPen(item.anchorX) + 150, SPIRE_REVEAL_MS));
+const pavilionStart = revealAfterPen(FULL_BOAT.pavilion.anchorX) + 140;
+const pavilionEnd = pavilionStart + PAVILION_REVEAL_MS;
+const pavilionSymbols = [cacheSymbol(FULL_BOAT.pavilion, pavilionStart, 2200)];
+const pavilionLattice = [cacheSymbol({ ...FULL_BOAT.pavilion, paths: FULL_BOAT.pavilion.latticePaths },
+  pavilionStart + 700, PAVILION_REVEAL_MS - 700)];
+
+const rowerSymbols = [];
+for (const group of [FULL_BOAT.rowersLeft, FULL_BOAT.rowersRight]) {
+  let previousStart = -ROWER_STAGGER_MS;
+  for (const item of group) {
+    const start = Math.max(revealAfterPen(item.anchorX + 32), previousStart + ROWER_STAGGER_MS,
+      finishNearby(spireSymbols, item.anchorX, 155));
+    rowerSymbols.push(cacheSymbol(item, start, ROWER_REVEAL_MS));
+    previousStart = start;
+  }
+}
+
+const standingSymbols = [...FULL_BOAT.standingFigures, FULL_BOAT.bowFigure, ...FULL_BOAT.sternFigures]
+  .map((item) => {
+    const afterPavilion = FULL_BOAT.standingFigures.includes(item) ? pavilionEnd : 0;
+    const start = Math.max(revealAfterPen(item.anchorX) + 170, afterPavilion,
+      finishNearby(rowerSymbols, item.anchorX, 105));
+    return cacheSymbol(item, start, 550);
+  });
+const flagStart = Math.max(revealAfterPen(FULL_BOAT.flagPole.anchorX),
+  finishNearby(standingSymbols, FULL_BOAT.flagPole.anchorX, 90));
+const flagSymbols = [
+  cacheSymbol(FULL_BOAT.flagPole, flagStart, 490),
+  cacheSymbol(FULL_BOAT.pennant, flagStart + 410, 610),
+];
+const oarSymbols = FULL_BOAT.oars.symbols.map((item, i) =>
+  cacheSymbol(item, Math.max(rowerSymbols[i].end + 65,
+    finishNearby(standingSymbols, item.anchorX, 100)), 390));
+const steeringSymbols = FULL_BOAT.steeringOars.symbols.map((item) =>
+  cacheSymbol(item, finishNearby(standingSymbols, item.anchorX, 1) + 85, 660));
+
+function finishNearby(symbols, x, distance) {
+  return symbols.reduce((end, entry) =>
+    Math.abs(entry.anchorX - x) <= distance ? Math.max(end, entry.end) : end, 0);
+}
+
+function traceWorldPath(target, [start, ...segments]) {
+  target.moveTo(...start);
+  for (const segment of segments) target.bezierCurveTo(...segment);
+}
+
+function cacheSymbol({ anchorX, paths }, start, duration) {
+  const measured = measureWindowPaths(paths).map((entry) => ({
+    ...entry, points: entry.path, length: outlineLength(entry.path, 1),
+  }));
+  const symbol = typeof Path2D === "function" ? new Path2D() : null;
+  if (symbol) for (const path of paths) traceWorldPath(symbol, path);
+  return {
+    anchorX, symbol, measured, start, duration, end: start + duration,
+    length: measured.reduce((total, entry) => total + entry.length, 0),
+    left: Math.min(...measured.map((path) => path.left)),
+    right: Math.max(...measured.map((path) => path.right)),
+  };
+}
+
+function strokeVisibleSymbols(ctx, symbols, left, right, elapsed) {
+  for (const entry of symbols) {
+    if (entry.right < left || entry.left > right) continue;
+    if (elapsed !== null && elapsed <= entry.start) continue;
+    if (elapsed !== null && elapsed < entry.end) {
+      drawInOrder(ctx, entry.measured, entry.length * (elapsed - entry.start) / entry.duration);
+    } else if (entry.symbol) ctx.stroke(entry.symbol);
+    else strokeWindowPaths(ctx, entry.measured, left, right);
+  }
+}
+
+function strokeWindowPaths(ctx, paths, left, right) {
+  ctx.beginPath();
+  for (const { path, left: startX, right: endX } of paths) {
+    if (endX < left || startX > right) continue;
+    traceWorldPath(ctx, path);
+  }
+  ctx.stroke();
+}
+
+function drawFullHull(ctx, front, offset, stage, elapsed) {
+  const left = -WORLD / 2 - offset;
+  const right = WORLD / 2 - offset;
+  if (elapsed === null && right <= FULL_BOAT.hullTop.anchorX) return;
+  ctx.save();
+  if (stage >= 4) strokeVisibleSymbols(ctx, spireSymbols, left, right, elapsed);
+  if (stage >= 5) {
+    strokeVisibleSymbols(ctx, pavilionSymbols, left, right, elapsed);
+    ctx.save();
+    ctx.globalAlpha = .7;
+    strokeVisibleSymbols(ctx, pavilionLattice, left, right, elapsed);
+    ctx.restore();
+  }
+  if (stage >= 6) {
+    strokeVisibleSymbols(ctx, rowerSymbols, left, right, elapsed);
+    ctx.save();
+    ctx.globalAlpha = .68;
+    strokeVisibleSymbols(ctx, oarSymbols, left, right, elapsed);
+    ctx.restore();
+  }
+  if (stage >= 7) {
+    strokeVisibleSymbols(ctx, flagSymbols, left, right, elapsed);
+    strokeVisibleSymbols(ctx, standingSymbols, left, right, elapsed);
+  }
+  const hullRight = Math.min(front, right);
+  if (hullRight > Math.max(left, FULL_BOAT.hullTop.anchorX)) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, -WORLD / 2, hullRight - left, WORLD);
+    ctx.clip();
+    strokeWindowPaths(ctx, hullParts, left, hullRight);
+    if (stage >= 3) {
+      strokeWindowPaths(ctx, scrollPaths, left, hullRight);
+      ctx.lineWidth *= .65;
+      ctx.globalAlpha = .64;
+      strokeWindowPaths(ctx, waterlinePaths, left, hullRight);
+      ctx.globalAlpha = .5;
+      strokeWindowPaths(ctx, ripplePaths, left, hullRight);
+    }
+    ctx.restore();
+  }
+  if (stage >= 7) {
+    ctx.globalAlpha = .68;
+    strokeVisibleSymbols(ctx, steeringSymbols, left, right, elapsed);
+  }
+  ctx.restore();
 }
 
 export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStage) {
@@ -512,21 +687,35 @@ export function renderBarge(ctx, drawing, elapsed, drawPath, stage = previewStag
   ctx.strokeStyle = drawing.paths[0].color;
   const boatTime = elapsed - MORPH_MS;
   const cameraTime = stage === null ? boatTime : stage >= 8 ? CAMERA_MS : 0;
-  const offset = moveCamera(ctx, cameraTime);
-  morphFlowerToEye(ctx, drawing, stage === null ? elapsed : MORPH_MS, drawPath);
-  if (MORPH_TARGET === "pendant" && (stage !== null || boatTime >= 0)) {
-    drawRings(ctx, EYE.map(world), EYE_RADIUS, 1);
-  }
-
-  let remaining = boatTime;
+  const selectedStage = fullBoatPreviewStage ?? 8;
+  const extensionPreview = stage !== null && selectedStage >= 1;
+  const hullPreview = stage !== null && selectedStage >= 2;
+  const extensionTime = Math.min(boatTime - HEAD_END_MS, FULL_BOAT_MS);
+  const front = extensionPreview ? FULL_BOAT_STERN_X : penX(extensionTime);
+  const previewOffset = stage !== null && previewCamX !== null
+    ? -mix(CAMERA_TRAVEL, STERN_CAMERA_TRAVEL, previewCamX)
+    : null;
+  const travelling = stage === null && extensionTime > 0;
+  const offset = moveCamera(ctx, cameraTime, travelling ? followPen(front) : previewOffset,
+    travelling || extensionPreview);
   let visibleStage = 0;
-  for (const [index, { ms, draw }] of boatStages.entries()) {
-    const progress = stage === null ? unit(remaining / ms) : stage > index ? 1 : 0;
-    if (progress === 0) break;
-    draw(ctx, progress, stage);
-    visibleStage = index + 1;
-    remaining -= ms;
+  const headVisible = offset >= -WORLD / 2 - FULL_BOAT.hullTop.anchorX - ctx.lineWidth;
+  if (headVisible || !(travelling || extensionPreview)) {
+    morphFlowerToEye(ctx, drawing, stage === null ? elapsed : MORPH_MS, drawPath);
+    if (MORPH_TARGET === "pendant" && (stage !== null || boatTime >= 0)) {
+      drawRings(ctx, EYE.map(world), EYE_RADIUS, 1);
+    }
+    let remaining = boatTime;
+    for (const [index, { ms, draw }] of boatStages.entries()) {
+      const progress = stage === null ? unit(remaining / ms) : stage > index ? 1 : 0;
+      if (progress === 0) break;
+      draw(ctx, progress, stage);
+      visibleStage = index + 1;
+      remaining -= ms;
+    }
   }
+  if (travelling || hullPreview) drawFullHull(ctx, front, offset, travelling ? 8 : selectedStage,
+    travelling ? extensionTime : null);
   if (debug) drawPathDebug(ctx, visibleStage, offset);
   ctx.restore();
 }
@@ -536,17 +725,48 @@ function drawPathDebug(ctx, visibleStage, offset) {
   ctx.globalAlpha = .14;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let i = 1; i < 10; i++) {
-    const line = world(i / 10);
-    ctx.moveTo(line, -WORLD / 2);
-    ctx.lineTo(line, WORLD / 2);
-    ctx.moveTo(-WORLD / 2, line);
-    ctx.lineTo(WORLD / 2, line);
+  const left = -WORLD / 2 - offset;
+  const right = WORLD / 2 - offset;
+  const gridStep = 100;
+  const firstTick = Math.ceil(left / gridStep) * gridStep;
+  const rulerY = -440;
+  ctx.moveTo(left, rulerY);
+  ctx.lineTo(right, rulerY);
+  for (let x = firstTick; x <= right; x += gridStep) {
+    ctx.moveTo(x, rulerY - 5);
+    ctx.lineTo(x, WORLD / 2);
+  }
+  for (let y = -400; y < WORLD / 2; y += gridStep) {
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
   }
   ctx.stroke();
 
   ctx.globalAlpha = .55;
   ctx.font = "14px monospace";
+  for (let x = firstTick; x <= right; x += gridStep) {
+    ctx.strokeText(String(x), x + 4, rulerY - 9);
+  }
+  const anchors = new Map();
+  for (const [key, group] of Object.entries(FULL_BOAT)) {
+    const entries = Array.isArray(group) ? group : [group];
+    for (const [index, { anchorX }] of entries.entries()) {
+      if (anchorX < left || anchorX > right) continue;
+      const label = entries.length > 1 ? `${key} ${index + 1}` : key;
+      const labels = anchors.get(anchorX) ?? [];
+      labels.push(label);
+      anchors.set(anchorX, labels);
+    }
+  }
+  const sortedAnchors = [...anchors.entries()].sort(([a], [b]) => a - b);
+  for (const [index, [x, labels]] of sortedAnchors.entries()) {
+    const y = rulerY + 18 + (index % 3) * 18;
+    ctx.beginPath();
+    ctx.moveTo(x, rulerY);
+    ctx.lineTo(x, y - 3);
+    ctx.stroke();
+    ctx.strokeText(labels.join(" / "), x + 4, y);
+  }
   ctx.strokeText("eye (.42, .30)", world(EYE[0]) + 16, world(EYE[1]) - 12);
   const visibleKeys = boatStages.slice(0, visibleStage).flatMap(({ keys }) => keys);
   if (offset !== 0) visibleKeys.push(...parallaxLayers.map(({ key }) => key));

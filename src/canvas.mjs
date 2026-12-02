@@ -10,7 +10,7 @@
 // as an object with named fields, and a Gleam list is iterable.
 
 
-import { FLOWER_MS, bargeDuration, previewStage, renderBarge } from "./barge.mjs";
+import { FLOWER_MS, bargeDuration, bargeMotionDuration, previewStage, renderBarge } from "./barge.mjs";
 
 let canvas = null;
 let ctx = null;
@@ -66,6 +66,7 @@ function installDrawing(pathList, flower) {
     flowerEnd,
     originalEnd,
     endClock: flowerEnd + (flower ? bargeDuration / 100 : 0),
+    motionEndClock: flowerEnd + (flower ? bargeMotionDuration / 100 : 0),
   };
   if (!running) {
     running = true;
@@ -156,8 +157,10 @@ function render() {
   if (drawing.flower) {
     reducedMotion ??= window.matchMedia("(prefers-reduced-motion: reduce)");
   }
-  const time = stage !== null ? null
-    : drawing.flower && reducedMotion.matches ? drawing.endClock : clock;
+  const displayedClock = drawing.flower && reducedMotion.matches
+    ? drawing.motionEndClock
+    : Math.min(clock, drawing.motionEndClock);
+  const time = stage !== null ? null : displayedClock;
   if (lastFrame?.canvas === canvas && lastFrame.drawing === drawing &&
       lastFrame.w === w && lastFrame.h === h && lastFrame.time === time &&
       lastFrame.stage === stage) return;
@@ -167,7 +170,8 @@ function render() {
   // Draw functions work in a 0..1000 world centred on the origin: scale it to
   // fill the canvas and translate (0, 0) to the middle, so positive coordinates
   // run toward the bottom-right corner.
-  ctx.setTransform(w / 1000, 0, 0, h / 1000, w / 2, h / 2);
+  const scale = Math.min(w, h) / 1000;
+  ctx.setTransform(scale, 0, 0, scale, w / 2, h / 2);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   if (drawing.flower) {
