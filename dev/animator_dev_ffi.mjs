@@ -3,6 +3,7 @@
 // to deploy in public/. Run by Node, which `gleam dev` starts.
 
 import { execFile, execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   createReadStream,
@@ -62,18 +63,24 @@ function handleRequest(request, response) {
 // has already compiled it.
 function publish() {
   const built = "./build/dev/javascript/animator/app.mjs";
+  const page = readFileSync("index.html", "utf8");
+  if (!page.includes(built)) {
+    throw new Error(`index.html must import ${built} before publishing.`);
+  }
   mkdirSync("public", { recursive: true });
   execSync(
     `npx -y esbuild@0.25.5 ${built} --bundle --minify --format=esm --log-level=error --outfile=public/app.mjs`,
     { stdio: "inherit" },
   );
-  const page = readFileSync("index.html", "utf8");
-  if (!page.includes(built)) {
-    console.error(`index.html no longer imports ${built}, so update it in public/index.html.`);
-  }
-  writeFileSync("public/index.html", page.replace(built, "./app.mjs"));
+  // A new URL keeps browsers from reusing a cached bundle from an older release.
+  // Keep app.mjs available for visitors whose browser still has the older HTML.
+  const bundle = readFileSync("public/app.mjs");
+  const version = createHash("sha256").update(bundle).digest("hex").slice(0, 16);
+  const versionedBundle = `app.${version}.mjs`;
+  writeFileSync(`public/${versionedBundle}`, bundle);
+  writeFileSync("public/index.html", page.replace(built, `./${versionedBundle}`));
   copyFileSync("animator.css", "public/animator.css");
-  console.log("Wrote index.html, animator.css, and app.mjs to the public folder.");
+  console.log(`Published public/index.html with ${versionedBundle}.`);
 }
 
 export function start(defaultPort) {
