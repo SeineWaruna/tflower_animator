@@ -68,6 +68,7 @@ pub type Msg {
   ToggleCode
   TogglePlayback
   Replay
+  ReplayKey(String)
 }
 
 // ── Init ───────────────────────────────────────────────────────────────────────
@@ -146,10 +147,15 @@ pub fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
     Replay -> #(
       Model(..model, playing: True, speed: 1.0),
       effect.from(fn(_) {
-        render.reset_clock()
+        render.replay_drawing()
         render.set_speed(1.0)
       }),
     )
+    ReplayKey(key) ->
+      case key {
+        "r" | "R" -> update(model, Replay)
+        _ -> #(model, effect.none())
+      }
 
     // After each keystroke in the editor, evaluate user code and report errors.
     SetCode(text) -> {
@@ -283,7 +289,13 @@ fn view_anim(model: Model) -> Element(Msg) {
   }
   html.div([attr.class("canvas-area")], [
     view_reveal_code(model),
-    html.canvas([attr.id("animation-canvas"), attr.class("canvas")]),
+    html.canvas([
+      attr.id("animation-canvas"),
+      attr.class("canvas"),
+      attr.tabindex(0),
+      attr.attribute("aria-label", "Animation preview. Press R to replay."),
+      event.on_keydown(ReplayKey),
+    ]),
     case model.output {
       "" -> element.none()
       error ->

@@ -45,6 +45,9 @@ pub fn set_speed(rate: Float) -> Nil
 @external(javascript, "./canvas.mjs", "resetClock")
 pub fn reset_clock() -> Nil
 
+@external(javascript, "./canvas.mjs", "replayDrawing")
+pub fn replay_drawing() -> Nil
+
 pub fn render_paths(path: Path, color: String) -> List(RenderPath) {
   let outlines = case path.shape {
     Line(a, b) -> [[a, b]]

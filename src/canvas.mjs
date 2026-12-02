@@ -10,7 +10,7 @@
 // as an object with named fields, and a Gleam list is iterable.
 
 
-import { FLOWER_MS, bargeDuration, renderBarge } from "./barge.mjs";
+import { FLOWER_MS, bargeDuration, previewStage, renderBarge } from "./barge.mjs";
 
 let canvas = null;
 let ctx = null;
@@ -21,6 +21,9 @@ let clock = 0; // the drawing's time, in tenths of a second, in [0, endClock]
 let lastTs = 0;
 let running = false;
 let framesWithoutCanvas = 0;
+let activePreviewStage = previewStage;
+let reducedMotion;
+let lastFrame;
 
 const TENTHS_PER_SECOND = 10;
 // How many frames (about 10 seconds' worth) to wait for the canvas to appear
@@ -94,6 +97,11 @@ export function resetClock() {
   lastTs = performance.now();
 }
 
+export function replayDrawing() {
+  activePreviewStage = null;
+  resetClock();
+}
+
 function frame(ts) {
   // Cap dt so a backgrounded/paused tab can't jump the clock far ahead.
   const dt = clamp((ts - lastTs) / 1000, 0, 0.1);
@@ -136,7 +144,7 @@ function findCanvas() {
     canvas = el;
     ctx = canvas.getContext("2d");
   }
-  return true;
+  return ctx !== null;
 }
 
 function render() {
@@ -144,6 +152,16 @@ function render() {
   ensureSize();
   const w = canvas.width;
   const h = canvas.height;
+  const stage = drawing.flower ? activePreviewStage : null;
+  if (drawing.flower) {
+    reducedMotion ??= window.matchMedia("(prefers-reduced-motion: reduce)");
+  }
+  const time = stage !== null ? null
+    : drawing.flower && reducedMotion.matches ? drawing.endClock : clock;
+  if (lastFrame?.canvas === canvas && lastFrame.drawing === drawing &&
+      lastFrame.w === w && lastFrame.h === h && lastFrame.time === time &&
+      lastFrame.stage === stage) return;
+  lastFrame = { canvas, drawing, w, h, time, stage };
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
   // Draw functions work in a 0..1000 world centred on the origin: scale it to
@@ -153,10 +171,9 @@ function render() {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   if (drawing.flower) {
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const elapsed = ((reduced ? drawing.endClock : clock) - drawing.flowerEnd) * 100;
-    if (elapsed >= 0) {
-      renderBarge(ctx, drawing, elapsed, drawUpToU);
+    const elapsed = time === null ? 0 : (time - drawing.flowerEnd) * 100;
+    if (stage !== null || elapsed >= 0) {
+      renderBarge(ctx, drawing, elapsed, drawUpToU, stage);
       return;
     }
   }
